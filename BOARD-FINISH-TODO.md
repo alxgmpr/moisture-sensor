@@ -1,3 +1,5 @@
+> Current revision: [plan and implementation status](docs/rev-b-2026-09-30/PLAN.md), [native-derived review BOM](docs/rev-b-2026-09-30/BOM-review.csv), and [mechanical/qualification gates](docs/rev-b-2026-09-30/MECHANICAL-AND-QUALIFICATION.md). Historical lists below must not override the root KiCad candidate.
+
 > 2026-09-09 cost revision: U4 is now Sensirion SHT40-AD1F-R2. The existing SHT4x footprint, membrane handling, geometry, and legacy SHT45-named model/rule areas are retained. See [cost revision](docs/cost-reduction-2026-09-09/README.md).
 
 # nRF Moisture Sensor — completion checklist

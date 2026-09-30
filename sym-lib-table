@@ -9,4 +9,5 @@
 (lib (name "ezurio") (type "KiCad") (uri "${KIPRJMOD}/lib/ezurio.kicad_sym") (options "") (descr "Ezurio verified module assets"))
 
 (lib (name "protection") (type "KiCad") (uri "${KIPRJMOD}/lib/protection.kicad_sym") (options "") (descr "Sensor protection components"))
+  (lib (name "revision")(type "KiCad")(uri "${KIPRJMOD}/lib/revision.kicad_sym")(options "")(descr "Revision B additions"))
 )

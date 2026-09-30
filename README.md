@@ -1,5 +1,7 @@
 # nRF Moisture Sensor
 
+> This revision branch contains an experimental **four-depth-channel** PCB with lux, a wake button, current link and six-contact SWD. See the [revision plan](docs/rev-b-2026-09-30/PLAN.md) and [engineering record](docs/rev-b-2026-09-30/ENGINEERING.md). The description and firmware below describe the earlier two-channel prototype; they do not establish support or qualification for the new PCB.
+
 ![Three-quarter PCB render with the MCU module in the foreground](docs/images/pcb-three-quarter.png)
 
 A CR2032-powered Bluetooth soil-moisture sensor with **two capacitive sensing zones**, a dedicated TI FDC1004 capacitance-to-digital converter, and temperature/humidity sensing. Built around the Ezurio BL54L15 (Nordic nRF54L15), it broadcasts BTHome v2 readings for Home Assistant and supports local BLE configuration and firmware updates.

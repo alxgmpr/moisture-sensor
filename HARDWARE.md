@@ -1,3 +1,5 @@
+> Next-revision audit (2026-09-30): the root KiCad files now contain the experimental four-channel candidate described in [the engineering record](docs/rev-b-2026-09-30/ENGINEERING.md). Historical power/firmware estimates below are not new measurements. Enclosure fit and qualification remain open.
+
 > 2026-09-09: D8/D9 clamp the protected CIN nets after R30/R31. Both electrodes now occupy all four copper layers, with all-layer SHLD rings closed at the tip. See [probe revision and electrical limits](docs/probe-review-2026-09-09/README.md).
 
 > 2026-09-07: C21/C23 use GRM158R60J226ME01D; D8/D9 have dedicated In1 ground returns. Real board qualification firmware is in `firmware/sensor`. See [implemented reliability changes](docs/reliability-2026-09-07/README.md) for current limits and required measurements.
@@ -397,14 +399,14 @@ bus. SHT40 and nPM2100 remain together on the main bus — see §8.
 
 Supply current and voltage range are now verified — see the electrical table above.
 
-### Ambient RH/T — SHT40-AD1F
+### Ambient RH/T — SHT40-AD1B-R2 (bare)
 
 Added primarily as a **compensation input**, not a feature. Verified against the
 SHT4x datasheet v7.3; cost revision approved 2026-09-09.
 
 | Param | Value |
 |---|---|
-| Part | **SHT40-AD1F** — typical ±1.8 %RH, **±0.2 °C**, integrated filter membrane |
+| Part | **SHT40-AD1B-R2** — bare sensor; no integrated filter membrane |
 | Supply | 1.08–3.6 V (keeps working after the FDC1004 has dropped out) |
 | I_DD idle | **80 nA** typ, 1.0 µA max @ 25 °C |
 | I_DD measuring | 320 µA typ, 500 µA max |
@@ -426,9 +428,9 @@ If ambient temperature is used for soil compensation, the earlier illustrative
 Ambient temperature can differ from soil temperature; calibrate the assembled
 probe over its actual conditions before using this compensation model.
 
-The AD1F integrated membrane is retained. Sensirion's v7.3 datasheet describes
-it as polyimide; older product pages describe PTFE. Procurement is locked to
-the exact Sensirion SHT40-AD1F-R2 code, not an unfiltered AD1B or another brand.
+The actual native design and BOM specify **SHT40-AD1B-R2**. Earlier claims of
+an installed AD1F membrane were stale. The next enclosure requires a separate
+protected, ventilated recess; its vent and mechanical fit are not yet qualified.
 
 **It must sit on the always-on +3V3 rail, not on gated +3V3_FDC_SW.** Table 6 rates
 every pin at **VSS − 0.3 V … VDD + 0.3 V**, with no independent I/O rating. An
@@ -607,7 +609,7 @@ behaviour (§3).
 ## 8. Open items
 
 - I²C addresses all confirmed distinct: **FDC1004 0x50** (SNOSCY5 §6.5.1),
-  **SHT40-AD1F 0x44**, **nPM2100 0x74** (PS §7.6). One bus, no split needed.
+  **SHT40-AD1B 0x44**, **nPM2100 0x74**, and new **VEML7700 0x10** on the main bus. FDC1004 uses its separate, gated bus. R22/R23 and R36/R37 are all 4.7k on their respective power domains.
 - **Fuel gauge library availability**: nrfxlib nRF Fuel Gauge for nRF54L15 on our
   NCS v3.2.2 — confirm, and decide the state-persistence route (retained RAM
   through System OFF vs RRAM/flash per wake, nan_048 §4.1; check write endurance

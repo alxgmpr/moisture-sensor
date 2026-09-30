@@ -1,4 +1,4 @@
-> 2026-09-09 cost revision: U4 is now Sensirion SHT40-AD1F-R2. The existing SHT4x footprint, membrane handling, geometry, and legacy SHT45-named model/rule areas are retained. See [cost revision](docs/cost-reduction-2026-09-09/README.md).
+> Next revision (2026-09-30): see [the engineering record](docs/rev-b-2026-09-30/ENGINEERING.md) and [mechanical gates](docs/rev-b-2026-09-30/MECHANICAL-AND-QUALIFICATION.md). U4 is the bare SHT40-AD1B-R2. The compact enclosure and SHT recess are not yet fitted; historical enclosure discussion below is not a released outline.
 
 # Layout & RF Constraints
 
@@ -325,20 +325,21 @@ internal; only the W variants get to 17.30.
 
 ### Board
 
-**34.0 × 155.0 mm.** The in-enclosure section is 74.0 × 34.0, i.e. 0.25 mm inside
-Hammond's stated maximum on every side, with R4.5 corners and four Ø2.6 mounting
-holes at (4.5, 9.5), (29.5, 9.5), (4.5, 64.5), (29.5, 64.5).
+**Current experimental outline: 225.0 mm long**, with the original 74 × 34 mm
+head and SHT jut still retained pending the compact enclosure redesign. The
+active-band span is 117 mm, 50 mm longer than the previous 67 mm span. The head
+still has the four old mounting holes; remove them only after cradle retention
+and compact-case fit are established.
 
-| Zone | y | Notes |
-|---|---|---|
-| A antenna | 0 – 5.0 | BL54L15 antenna; all-layer keepout |
-| B electronics | 5.0 – 74.0 | 34.0 mm wide, solid In1.Cu outside keepouts |
-| C probe | 74.0 – 155.0 | 20 mm wide, no ground on any layer |
+The maximum soil line is global y=139 (99 mm from the top of the PCB). The tip
+is y=265, giving 126 mm maximum insertion. The dry clearance from the retained
+head exit at y=114 is 25 mm. These dimensions are separate.
 
-Soil line at board-local y=115, so the module antenna region is 110–115 mm
-above it. Insert depth 40 mm. SENSE2 (air reference) at y 82–112 and SENSE1
-(soil) at y 119–149 are both 16 × 30 mm — identical geometry is what makes the
-ratiometric measurement in §5 cancel anything.
+Four 15 × 27 mm bands are soil sensors: CIN1 at 3–30 mm below the soil line,
+CIN2 at 33–60 mm, CIN3 at 63–90 mm, and CIN4 at 93–120 mm. There is no air
+reference. Calibration and moisture accuracy remain unqualified for this new
+geometry and coating. Historical two-band investigation results refer to the
+baseline PCB, not these new bands.
 
 The probe leaves through a slot in the box end wall.
 

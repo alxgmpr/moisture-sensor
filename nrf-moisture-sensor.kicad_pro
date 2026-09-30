@@ -634,7 +634,7 @@
   },
   "meta": {
     "filename": "nrf-moisture-sensor.kicad_pro",
-    "version": 3
+    "version": 4
   },
   "net_settings": {
     "classes": [
@@ -929,6 +929,34 @@
       {
         "netclass": "I2C",
         "pattern": "/FDC_SCL"
+      },
+      {
+        "netclass": "SENSE",
+        "pattern": "/SENSE3"
+      },
+      {
+        "netclass": "SENSE",
+        "pattern": "/SENSE4"
+      },
+      {
+        "netclass": "SENSE",
+        "pattern": "/CIN3_PROTECTED"
+      },
+      {
+        "netclass": "SENSE",
+        "pattern": "/CIN4_PROTECTED"
+      },
+      {
+        "netclass": "Control",
+        "pattern": "/USER_BUTTON"
+      },
+      {
+        "netclass": "Control",
+        "pattern": "/STATUS_LED"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "/VBAT_CELL"
       }
     ]
   },
@@ -1049,7 +1077,7 @@
       "sort_asc": true,
       "sort_field": "Reference"
     },
-    "bus_aliases": {},
+    "bus_aliases": null,
     "compare_symbols": {
       "dnp_flags": false,
       "exclude_from_board_flags": true,

@@ -1,0 +1,13 @@
+Reference,Net,X_mm,Y_mm,Side,Function
+TP11,GND,82,100,Back,Fixture return
+TP6,+3V3_FDC_SW,85,100,Back,Gated sensing rail
+TP4,+3V3,88,100,Back,Main rail
+TP8,VBAT,82,103,Back,Protected battery rail
+TP19,/FDC_SDA,85,103,Back,Dedicated bus data
+TP20,/FDC_SCL,88,103,Back,Dedicated bus clock
+TP5,GND,82,106,Back,Second fixture return
+TP13,/SCL,85,106,Back,Main bus clock
+TP12,/SDA,88,106,Back,Main bus data
+TP15,/NRESET,82,109,Back,MCU reset
+TP18,/VBAT_CELL,60.9,87.4,Front,Cell side of removable link
+TP9,/VBAT_RAW,62.8,87.4,Front,Load side of removable link

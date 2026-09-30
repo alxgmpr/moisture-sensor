@@ -1,0 +1,6 @@
+{
+  "files_compared": 1930,
+  "mismatches": [],
+  "method": "SHA-256 compared with pre-edit working-tree archive; regular firmware/ and production/ files; macOS metadata excluded",
+  "full_inventory": "output/rev-b-2026-09-30/preservation.json"
+}
