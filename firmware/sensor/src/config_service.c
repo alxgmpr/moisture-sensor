@@ -9,16 +9,17 @@
 #include <app_version.h>
 #include <zephyr/dfu/mcuboot.h>
 
-#define CONFIG_UUID(n) BT_UUID_128_ENCODE(0x6d6f6973, 0x7475, 0x7265, 0x8000, n)
-static struct bt_uuid_128 service_uuid = BT_UUID_INIT_128(CONFIG_UUID(0x000000000001ULL));
-static struct bt_uuid_128 config_uuid = BT_UUID_INIT_128(CONFIG_UUID(0x000000000002ULL));
-static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(CONFIG_UUID(0x000000000003ULL));
+#define SENSOR_CONFIG_UUID(n) BT_UUID_128_ENCODE(0x6d6f6973, 0x7475, 0x7265, 0x8000, n)
+static struct bt_uuid_128 service_uuid = BT_UUID_INIT_128(SENSOR_CONFIG_UUID(0x000000000001ULL));
+static struct bt_uuid_128 config_uuid = BT_UUID_INIT_128(SENSOR_CONFIG_UUID(0x000000000002ULL));
+static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(SENSOR_CONFIG_UUID(0x000000000003ULL));
 static K_MUTEX_DEFINE(lock);
 static K_SEM_DEFINE(wake, 0, 1);
 static struct zms_fs storage;
 static struct sensor_config current, pending;
 static struct config_transaction transaction;
 static struct sensor_sample last_sample;
+static struct sensor_fault last_fault;
 static int storage_error, save_error, sample_error;
 static uint32_t saves;
 static uint8_t diagnostics[8];
@@ -109,12 +110,23 @@ void sensor_settings_process(void)
     }
     k_mutex_unlock(&lock);
 }
+void sensor_status_fault(const struct sensor_fault *fault)
+{
+    k_mutex_lock(&lock, K_FOREVER);
+    last_fault = *fault;
+    k_mutex_unlock(&lock);
+}
 void sensor_status_sample(const struct sensor_sample *s, int error)
 {
     k_mutex_lock(&lock, K_FOREVER);
     if (s) last_sample = *s;
     sample_valid = s && !error;
     sample_error = error;
+    if (error) {
+        diagnostics[6] = 61;
+        int64_t magnitude = error < 0 ? -(int64_t)error : error;
+        diagnostics[7] = magnitude > 255 ? 255 : magnitude;
+    }
     sample_pending = false;
     sampled_at = k_uptime_get();
     k_mutex_unlock(&lock);
@@ -211,7 +223,7 @@ static ssize_t write_config(struct bt_conn *conn, const struct bt_gatt_attr *att
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                            void *buf, uint16_t len, uint16_t offset)
 {
-    uint8_t wire[48] = {1};
+    uint8_t wire[57] = {2};
     k_mutex_lock(&lock, K_FOREVER);
     wire[1] = sample_valid | (stored << 1) | (save_pending << 2) |
               ((storage_error != 0) << 3) | (IS_ENABLED(CONFIG_SENSOR_OTA) << 4) |
@@ -231,6 +243,11 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
     wire[39] = version_patch >> 8;
     wire[37] = last_sample.capdac[0]; wire[38] = last_sample.capdac[1];
     memcpy(wire + 40, diagnostics, sizeof(diagnostics));
+    wire[48] = last_sample.valid;
+    wire[49] = last_fault.address; wire[50] = last_fault.reg;
+    sys_put_le16(last_fault.observed, wire + 51);
+    sys_put_le16(last_fault.mask, wire + 53);
+    sys_put_le16(last_fault.expected, wire + 55);
     k_mutex_unlock(&lock);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, wire, sizeof(wire));
 }

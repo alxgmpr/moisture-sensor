@@ -43,7 +43,7 @@ export function decode(v) {
   return validate(c);
 }
 export function decodeStatus(v) {
-  if (v.byteLength !== 48 || v.getUint8(0) !== 1) throw Error('Unsupported sensor status version.');
+  if (!((v.byteLength === 48 && v.getUint8(0) === 1) || (v.byteLength === 57 && v.getUint8(0) === 2))) throw Error('Unsupported sensor status version.');
   const flags = v.getUint8(1);
   return {valid: !!(flags & 1), stored: !!(flags & 2), saving: !!(flags & 4), storageFault: !!(flags & 8),
     maintenance: !!(flags & 16), measuring: !!(flags & 32), battery: v.getUint16(2, true),
@@ -51,7 +51,15 @@ export function decodeStatus(v) {
     raw1: v.getInt32(8, true), raw2: v.getInt32(12, true), age: v.getUint32(16, true),
     sampleError: v.getInt32(20, true), saveError: v.getInt32(24, true), saves: v.getUint32(28, true),
     remaining: v.getUint16(32, true), version: `${v.getUint8(34)}.${v.getUint8(35)}.${v.getUint8(36) | v.getUint8(39) << 8}`,
-    capdac1: v.getUint8(37), capdac2: v.getUint8(38)};
+    capdac1: v.getUint8(37), capdac2: v.getUint8(38),
+    resetCause: v.getUint32(40, true), pmicReset: v.getUint8(44), previousStage: v.getUint8(45),
+    failureStage: v.getUint8(46), failureError: v.getUint8(47),
+    validMask: v.byteLength === 57 ? v.getUint8(48) : (flags & 1 ? 15 : 0),
+    faultAddress: v.byteLength === 57 ? v.getUint8(49) : 0,
+    faultRegister: v.byteLength === 57 ? v.getUint8(50) : 0,
+    faultObserved: v.byteLength === 57 ? v.getUint16(51, true) : 0,
+    faultMask: v.byteLength === 57 ? v.getUint16(53, true) : 0,
+    faultExpected: v.byteLength === 57 ? v.getUint16(55, true) : 0};
 }
 export function crc32(data) {
   let crc = 0xffffffff;

@@ -44,3 +44,21 @@ test('cadence estimate and reverse calibration', () => {
   const a=activity(DEFAULTS);assert.equal(a.measurements,96);assert.ok(a.events<10&&a.events>9);
   assert.ok(a.perDay<960);assert.equal(moisture(150,200,100),50);
 });
+
+test('partial sample validity and reset diagnostics survive status decoding', () => {
+  const bytes = new Uint8Array(57), v = new DataView(bytes.buffer);
+  bytes[0] = 2; bytes[48] = 7;
+  v.setUint32(40, 8, true); bytes[44] = 10; bytes[45] = 0xe4;
+  bytes[46] = 61; bytes[47] = 74; bytes[49] = 0x44; bytes[50] = 0xfd;
+  v.setUint16(51, 0x1234, true); v.setUint16(53, 0xff, true); v.setUint16(55, 0x80, true); v.setInt32(20, -74, true);
+  const s = decodeStatus(v);
+  assert.equal(s.validMask, 7); assert.equal(s.resetCause, 8);
+  assert.equal(s.pmicReset, 10); assert.equal(s.previousStage, 0xe4);
+  assert.equal(s.failureStage, 61); assert.equal(s.failureError, 74);
+  assert.equal(s.faultAddress, 0x44); assert.equal(s.faultRegister, 0xfd);
+  assert.equal(s.faultObserved, 0x1234); assert.equal(s.faultMask, 0xff); assert.equal(s.faultExpected, 0x80);
+  assert.equal(s.sampleError, -74); assert.equal(s.valid, false);
+  bytes[0] = 1; assert.throws(() => decodeStatus(v));
+  const old = new Uint8Array(48); old[0] = 1; old[1] = 1;
+  assert.equal(decodeStatus(new DataView(old.buffer)).validMask, 15);
+});

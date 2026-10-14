@@ -95,11 +95,11 @@ RRAM/I2C, never the Bluetooth callback. Prepared/long writes are rejected.
 Incomplete staging is discarded on disconnect. An already accepted commit is
 finished even after disconnect. Only one connection/request can run at a time.
 
-Status is 48 bytes:
+Status version 2 is 57 bytes (the dashboard also accepts legacy version 1, 48 bytes):
 
 | Offset | Field |
 | --- | --- |
-| 0 | Protocol = 1 |
+| 0 | Status protocol = 2 |
 | 1 | Bits: valid sample, persisted settings, save pending, storage fault, maintenance, sample pending |
 | 2, 4, 6 | uint16 battery mV, int16 temperature ×100, uint16 RH ×100 |
 | 8, 12 | int32 raw SENSE1/2 fF |
@@ -110,7 +110,11 @@ Status is 48 bytes:
 | 34, 35, 36 | MCUboot version major, minor, patch low byte |
 | 37, 38 | CAPDAC for SENSE1/2 |
 | 39 | Patch high byte |
-| 40–47 | Reserved |
+| 40–43 | uint32 MCU reset cause |
+| 44–47 | PMIC reset, previous retained stage, failure stage, saturated absolute errno |
+| 48 | Component validity mask: battery=1, SENSE1=2, SENSE2=4, temperature/RH=8 |
+| 49–50 | First fault I²C address and register |
+| 51, 53, 55 | uint16 observed value, comparison mask and expected value |
 
 ZMS stores one CRC-protected canonical record in two 2 KB logical RRAM sectors
 at `0x164000..0x165000`, replacing only the old `EMPTY_1` partition. No MCUboot
@@ -138,3 +142,5 @@ Direct BLE saves, fresh samples, cold-boot persistence, and retention across a s
 References: [Chrome Web Bluetooth](https://developer.chrome.com/docs/capabilities/bluetooth),
 [Zephyr ZMS](https://docs.zephyrproject.org/latest/services/storage/zms/zms.html).
 The implementation was built against the repository's NCS v3.2.2 sources.
+
+Firmware 0.2.30 displays valid components of partial samples and reset/fault diagnostics. Invalid components are hidden, and calibration capture requires a valid fresh sample of that individual probe. The configuration record and write protocol remain version 1; only the read-only status response changes to version 2. Older tools requiring exactly 48 bytes must update before connecting to 0.2.30.

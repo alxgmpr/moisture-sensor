@@ -2,6 +2,7 @@
 #include "sensor.h"
 #include "bthome.h"
 #include "config_service.h"
+#include "sleep.h"
 #include <string.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
@@ -44,8 +45,8 @@ static void pmic_trace(uint8_t stage)
 static void trace_boot(void)
 {
     /* A new layout/magic must never interpret old or power-on SRAM as errors. */
-    if (sensor_trace.magic != 0x53454e54u)
-        sensor_trace = (struct sensor_boot_trace){.magic = 0x53454e54u};
+    if (sensor_trace.magic != 0x53454e55u)
+        sensor_trace = (struct sensor_boot_trace){.magic = 0x53454e55u};
     sensor_trace.boots++;
 }
 
@@ -143,7 +144,29 @@ static void feed_watchdog(void)
 #else
 static void feed_watchdog(void) { }
 #endif
-static int radio_window(const struct sensor_bus *bus, const struct sensor_sample *sample) {
+static int prepare_wake(void *ctx, uint64_t us)
+{
+    ARG_UNUSED(ctx);
+    return z_nrf_grtc_wakeup_prepare(us);
+}
+static void sleep_poweroff(void *ctx) { ARG_UNUSED(ctx); sys_poweroff(); }
+static void sleep_wait(void *ctx) { ARG_UNUSED(ctx); k_busy_wait(100000); }
+static void sleep_feed(void *ctx) { ARG_UNUSED(ctx); feed_watchdog(); }
+static void sleep_reboot(void *ctx) { ARG_UNUSED(ctx); sys_reboot(SYS_REBOOT_COLD); }
+static void timed_poweroff(const struct sensor_bus *bus, uint32_t seconds)
+{
+    struct sensor_sleep_result result = sensor_sleep_prepare(bus, seconds, prepare_wake, NULL);
+    if (result.wake_error) {
+        sensor_trace.stage = 81;
+        sensor_trace.error = result.wake_error;
+    }
+    const struct sensor_sleep_actions actions = {
+        .poweroff = sleep_poweroff, .wait_100ms = sleep_wait,
+        .feed = sleep_feed, .reboot = sleep_reboot,
+    };
+    sensor_sleep_finish(result, CONFIG_SENSOR_UV_RETRY_SECONDS, &actions);
+}
+static int radio_window(const struct sensor_bus *bus, const struct sensor_sample *sample, int sample_error) {
     struct sensor_config config;
     sensor_settings_get(&config);
     trace_stage(70, 0);
@@ -191,6 +214,10 @@ static int radio_window(const struct sensor_bus *bus, const struct sensor_sample
         .moisture1_cpct = sensor_moisture(sample->capacitance_ff[0], config.dry[0], config.wet[0]),
         .moisture2_cpct = sensor_moisture(sample->capacitance_ff[1], config.dry[1], config.wet[1]),
         .omit_moisture = !config.calibrated,
+        .valid = sample->valid,
+        .previous_stage = previous_stage,
+        .error = sample_error < 0 ? MIN(-(int64_t)sample_error, UINT16_MAX) :
+                                   MIN(sample_error, UINT16_MAX),
     };
     int payload_len = board_bthome_encode(&values, bthome, sizeof bthome);
     if (payload_len < 0) {
@@ -245,21 +272,18 @@ static int radio_window(const struct sensor_bus *bus, const struct sensor_sample
              * bounded by both watchdogs, with the FDC rail off afterwards. */
             struct sensor_sample fresh = {0};
             int measured = sensor_start(bus, &fresh);
-            if (!measured) measured = sensor_measure(bus, &fresh);
+            if (!measured) measured = sensor_measure_partial(bus, &fresh);
             const struct sensor_devices *devices = bus->ctx;
             int off = fdc_bus_is_asleep(devices->fdc);
-            if (!off && !measured) off = sensor_radio_start(bus);
+            if (!off) off = sensor_radio_start(bus);
+            sensor_status_fault(&cycle_fault);
             sensor_status_sample(&fresh, measured ? measured : off);
             if (off) {
                 trace_failure(80, off);
                 return off;
             }
-            if (measured) {
-                trace_failure(61, measured);
-                sensor_session_disconnect();
-                (void)bt_le_adv_stop();
-                return measured;
-            }
+            if (measured) trace_failure(61, measured);
+            if (!(fresh.valid & SENSOR_VALID_BATTERY)) return measured ? measured : -ERANGE;
         }
         int64_t remaining = deadline - k_uptime_get();
         sensor_session_wait(sensor_session_connected() ? 1000 :
@@ -358,17 +382,10 @@ static void power_backoff(const struct sensor_bus *bus, int error)
     k_msleep(20);
     if (trace_bus)
         (void)sensor_stop(bus);
-    trace_stage(85, rc);
-    int wake = z_nrf_grtc_wakeup_prepare((uint64_t)CONFIG_SENSOR_UV_RETRY_SECONDS *
-                                       USEC_PER_SEC);
-    if (wake) {
-        sensor_trace.stage = 86;
-        sensor_trace.error = wake;
-    }
-    /* Even if timed wake preparation fails, stay off instead of feeding a
-     * reset loop. Recovery then requires an external wake or power cycle.
-     * No timeout-dependent work is safe after GRTC preparation. */
-    sys_poweroff();
+    /* Preserve the original PMIC failure stage on hibernate fallback. */
+    sensor_trace.stage = 85;
+    sensor_trace.error = rc;
+    timed_poweroff(trace_bus, CONFIG_SENSOR_UV_RETRY_SECONDS);
 }
 
 int main(void) {
@@ -435,22 +452,24 @@ int main(void) {
         trace_failure(50, rc);
     if (!rc) {
         trace_stage(60, 0);
-        rc = sensor_measure(&bus, &sample);
+        rc = sensor_measure_partial(&bus, &sample);
         if (rc)
             trace_failure(61, rc);
     }
     sensor_trace.sample = sample;
+    sensor_status_fault(&cycle_fault);
     sensor_status_sample(&sample, rc);
     int stop = fdc_bus_is_asleep(devices.fdc);
     if (!stop)
         stop = sensor_sensors_off(&bus);
     if (stop)
         power_backoff(&bus, stop);
-    bool low_battery = sample.battery_mv < SENSOR_MIN_BATTERY_MV;
-    if (rc || low_battery)
+    int sample_error = rc;
+    bool low_battery = !(sample.valid & SENSOR_VALID_BATTERY);
+    if (!power_ready || low_battery)
         power_backoff(&bus, rc ? rc : -ERANGE);
     if (power_ready) {
-        rc = radio_window(&bus, &sample);
+        rc = radio_window(&bus, &sample, sample_error);
         if (rc)
             power_backoff(&bus, rc);
     }
@@ -461,24 +480,18 @@ int main(void) {
     sensor_settings_get(&config);
     uint32_t cycle_seconds = sensor_sleep_seconds(&config,
         sample.battery_mv < config.low_mv, k_uptime_get());
+    if (sample_error && sample.battery_mv >= config.low_mv)
+        cycle_seconds = CONFIG_SENSOR_UV_RETRY_SECONDS;
     sensor_trace.wake_seconds = cycle_seconds;
 #if !CONFIG_SENSOR_OTA && defined(CONFIG_BOOTLOADER_MCUBOOT)
-    if (!settings_rc && boot_write_img_confirmed())
+    if (!settings_rc && !sample_error && boot_write_img_confirmed())
         power_backoff(&bus, -EIO);
 #endif
     rc = sensor_retained_state(&bus, SENSOR_POWER_CLEAN);
     if (rc)
         power_backoff(&bus, rc);
-    trace_stage(83, 0);
+    trace_stage(sample_error ? 61 : SENSOR_STAGE_SLEEP, sample_error);
     k_msleep(20);
-    /* GRTC preparation disables kernel compare channels. Nothing that uses
-     * I2C, delays, logging, or any kernel timeout may follow it. */
-    int wake = z_nrf_grtc_wakeup_prepare((uint64_t)cycle_seconds * USEC_PER_SEC);
-    if (wake) {
-        sensor_trace.stage = 81;
-        sensor_trace.error = wake;
-        /* Fail closed: an external wake may be needed if no timer was armed. */
-    }
-    sys_poweroff();
+    timed_poweroff(&bus, cycle_seconds);
     return 0;
 }

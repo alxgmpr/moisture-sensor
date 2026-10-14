@@ -1,12 +1,14 @@
 /* Board power gate, before MCUboot performs image hashing, RSA, or swapping.
  * This does not bypass image verification or change the trusted signing key. */
 #include "sensor.h"
+#include "sleep.h"
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/timer/nrf_grtc_timer.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/poweroff.h>
+#include <zephyr/sys/reboot.h>
 
 static int transfer(void *ctx, uint8_t address, const uint8_t *w, size_t nw,
                     uint8_t *r, size_t nr)
@@ -24,6 +26,16 @@ static void delay(void *ctx, unsigned ms)
     ARG_UNUSED(ctx);
     k_msleep(ms);
 }
+
+static int prepare_wake(void *ctx, uint64_t us)
+{
+    ARG_UNUSED(ctx);
+    return z_nrf_grtc_wakeup_prepare(us);
+}
+
+static void sleep_poweroff(void *ctx) { ARG_UNUSED(ctx); sys_poweroff(); }
+static void sleep_wait(void *ctx) { ARG_UNUSED(ctx); k_busy_wait(100000); }
+static void sleep_reboot(void *ctx) { ARG_UNUSED(ctx); sys_reboot(SYS_REBOOT_COLD); }
 
 static int guard(void)
 {
@@ -61,9 +73,12 @@ static int guard(void)
     }
     /* If PMIC communication is unavailable, remove the MCU load anyway.
      * After GRTC preparation, use no I2C, logging, or kernel timeouts. */
-    (void)z_nrf_grtc_wakeup_prepare((uint64_t)CONFIG_SENSOR_BOOT_RETRY_SECONDS *
-                                  USEC_PER_SEC);
-    sys_poweroff();
+    struct sensor_sleep_result sleep = sensor_sleep_prepare(device_is_ready(dev) ? &bus : NULL,
+        CONFIG_SENSOR_BOOT_RETRY_SECONDS, prepare_wake, NULL);
+    const struct sensor_sleep_actions actions = {
+        .poweroff = sleep_poweroff, .wait_100ms = sleep_wait, .reboot = sleep_reboot,
+    };
+    sensor_sleep_finish(sleep, CONFIG_SENSOR_BOOT_RETRY_SECONDS, &actions);
     return 0;
 }
 

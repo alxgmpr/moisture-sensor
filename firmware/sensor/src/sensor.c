@@ -75,7 +75,8 @@ int sensor_watchdog_start(const struct sensor_bus *b, uint32_t seconds) {
     TRY(checked(b, 0xb5, ticks >> 8));
     TRY(checked(b, 0xb6, ticks));
     TRY(checked(b, 0xb3, 2));
-    return wr(b, 0xb0, 1);
+    TRY(wr(b, 0xb0, 1));
+    return wait_pm(b, 0xb7, 0xff, 1);
 }
 int sensor_start(const struct sensor_bus *b, struct sensor_sample *s) {
     /* nPM2100 remains powered across MCU System OFF and watchdog resets. */
@@ -84,6 +85,7 @@ int sensor_start(const struct sensor_bus *b, struct sensor_sample *s) {
     TRY(adc(b, 0, &s->battery_mv));
     if (s->battery_mv < SENSOR_MIN_BATTERY_MV)
         return -ERANGE; /* Board input floor; no cell-capacity claim. */
+    s->valid = SENSOR_VALID_BATTERY;
     TRY(checked(b, 0x22, 30));
     TRY(checked(b, 0x23, 1)); /* 3.3 V */
     TRY(checked(b, 0x24, 1)); /* Force HP for sensor conversion accuracy. */
@@ -154,31 +156,52 @@ static int capacitance(const struct sensor_bus *b, unsigned ch, int32_t *ff, uin
     }
     return -ERANGE;
 }
-int sensor_measure(const struct sensor_bus *b, struct sensor_sample *s) {
-    uint16_t id;
-    TRY(fdc_read(b, 0xfe, &id));
-    if (id != 0x5449)
-        return -ENODEV;
-    TRY(fdc_read(b, 0xff, &id));
-    if (id != 0x1004)
-        return -ENODEV;
-    TRY(capacitance(b, 0, &s->capacitance_ff[0], &s->capdac[0]));
-    TRY(capacitance(b, 1, &s->capacitance_ff[1], &s->capdac[1]));
+static int environment(const struct sensor_bus *b, struct sensor_sample *s) {
     const uint8_t cmd = 0xfd;
-    uint8_t r[6]; /* No heater command exists here. */
+    uint8_t r[6];
     TRY(transfer(b, 0x44, &cmd, 1, 0, 0));
     b->delay_ms(b->ctx, 10);
     TRY(transfer(b, 0x44, 0, 0, r, 6));
-    if (sensor_crc(r, 2) != r[2] || sensor_crc(r + 3, 2) != r[5])
-        return -EBADMSG;
+    if (sensor_crc(r, 2) != r[2])
+        return fault(b, -EBADMSG, 0x44, cmd, r[2], 0xff, sensor_crc(r, 2));
+    if (sensor_crc(r + 3, 2) != r[5])
+        return fault(b, -EBADMSG, 0x44, cmd, r[5], 0xff, sensor_crc(r + 3, 2));
     uint32_t t = ((uint16_t)r[0] << 8) | r[1], h = ((uint16_t)r[3] << 8) | r[4];
     s->temperature_cc = -4500 + (17500 * t) / 65535;
     int rh = -600 + (12500 * h) / 65535;
     s->humidity_cpct = rh < 0 ? 0 : rh > 10000 ? 10000 : rh;
-    TRY(adc(b, 0, &s->battery_mv));
-    if (s->battery_mv < SENSOR_MIN_BATTERY_MV)
-        return -ERANGE;
+    s->valid |= SENSOR_VALID_ENVIRONMENT;
     return 0;
+}
+int sensor_measure_partial(const struct sensor_bus *b, struct sensor_sample *s) {
+    /* Never reuse component validity from a previous sample. */
+    s->valid = 0;
+    uint16_t id;
+    int first = fdc_read(b, 0xfe, &id);
+    if (!first && id != 0x5449)
+        first = fault(b, -ENODEV, 0x50, 0xfe, id, 0xffff, 0x5449);
+    if (!first) {
+        first = fdc_read(b, 0xff, &id);
+        if (!first && id != 0x1004)
+            first = fault(b, -ENODEV, 0x50, 0xff, id, 0xffff, 0x1004);
+    }
+    if (!first) {
+        for (unsigned ch = 0; ch < 2; ch++) {
+            int rc = capacitance(b, ch, &s->capacitance_ff[ch], &s->capdac[ch]);
+            if (!rc) s->valid |= ch ? SENSOR_VALID_SENSE2 : SENSOR_VALID_SENSE1;
+            else if (!first) first = fault(b, rc, 0x50, 8, ch, 0, 0);
+        }
+    }
+    int rc = environment(b, s);
+    if (rc && !first) first = rc;
+    rc = adc(b, 0, &s->battery_mv);
+    if (!rc && s->battery_mv >= SENSOR_MIN_BATTERY_MV)
+        s->valid |= SENSOR_VALID_BATTERY;
+    else if (!first) first = rc ? rc : -ERANGE;
+    return first;
+}
+int sensor_measure(const struct sensor_bus *b, struct sensor_sample *s) {
+    return sensor_measure_partial(b, s);
 }
 int sensor_sensors_off(const struct sensor_bus *b) {
     TRY(checked(b, 0x69, 0));

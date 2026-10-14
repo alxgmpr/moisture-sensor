@@ -31,13 +31,24 @@ int board_bthome_encode(const struct board_bthome_values *v,
     p[i++] = 0x40;
     /* Objects are emitted in numerical order.  0x01 is battery percentage;
      * 0x0c is voltage in millivolts scaled by 0.001 V. */
-    i = put_u8(p, i, 0x01, v->battery_pct);
-    i = put_u16(p, i, 0x02, (uint16_t)v->temperature_cc);
-    i = put_u16(p, i, 0x03, v->humidity_cpct);
-    i = put_u16(p, i, 0x0c, v->battery_mv);
-    if (!v->omit_moisture) {
-        i = put_u16(p, i, 0x14, v->moisture1_cpct);
-        i = put_u16(p, i, 0x14, v->moisture2_cpct);
+    if (v->valid & SENSOR_VALID_BATTERY)
+        i = put_u8(p, i, 0x01, v->battery_pct);
+    if (v->valid & SENSOR_VALID_ENVIRONMENT) {
+        i = put_u16(p, i, 0x02, (uint16_t)v->temperature_cc);
+        i = put_u16(p, i, 0x03, v->humidity_cpct);
     }
+    if (v->valid & SENSOR_VALID_BATTERY)
+        i = put_u16(p, i, 0x0c, v->battery_mv);
+    /* Repeated BTHome objects are positional. Never send probe 2 as probe 1. */
+    if (!v->omit_moisture && (v->valid & SENSOR_VALID_SENSE1)) {
+        i = put_u16(p, i, 0x14, v->moisture1_cpct);
+        if (v->valid & SENSOR_VALID_SENSE2)
+            i = put_u16(p, i, 0x14, v->moisture2_cpct);
+    }
+    uint8_t reported_valid = v->valid;
+    if (v->omit_moisture || !(v->valid & SENSOR_VALID_SENSE1))
+        reported_valid &= ~(SENSOR_VALID_SENSE1 | SENSOR_VALID_SENSE2);
+    i = put_u16(p, i, 0x3d, reported_valid | ((uint16_t)v->previous_stage << 8));
+    i = put_u16(p, i, 0x3d, v->error);
     return (int)i;
 }

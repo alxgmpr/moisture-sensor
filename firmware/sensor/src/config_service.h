@@ -6,6 +6,7 @@ int sensor_settings_init(void);
 void sensor_settings_get(struct sensor_config *out);
 /* Called only by foreground; no storage or I2C work in Bluetooth callbacks. */
 void sensor_settings_process(void);
+void sensor_status_fault(const struct sensor_fault *fault);
 void sensor_status_sample(const struct sensor_sample *sample, int error);
 bool sensor_sample_requested(void);
 bool sensor_session_connected(void);

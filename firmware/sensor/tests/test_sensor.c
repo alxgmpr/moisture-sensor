@@ -1,4 +1,6 @@
 #include "../src/sensor.h"
+#include "../src/sleep.h"
+#include "../src/bthome.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -13,7 +15,7 @@ struct fixture {
     struct sensor_fault fault;
     unsigned now_ms, fdc_ready_ms, adc_busy_ms, off_delay_ms;
     unsigned watchdog_ms;
-    bool stuck_on, watchdog_expired;
+    bool stuck_on, watchdog_expired, timer_stuck;
 };
 static int transfer(void *ctx, uint8_t addr, const uint8_t *w, size_t nw, uint8_t *r, size_t nr) {
     struct fixture *f = ctx;
@@ -34,9 +36,9 @@ static int transfer(void *ctx, uint8_t addr, const uint8_t *w, size_t nw, uint8_
             f->watchdog_ms = 0;
         }
         if (w[0] == 0xb0) {
-            f->pm[0xb7] = 1;
+            f->pm[0xb7] = f->timer_stuck ? 0 : 1;
             unsigned ticks = (f->pm[0xb4] << 16) | (f->pm[0xb5] << 8) | f->pm[0xb6];
-            f->watchdog_ms = ((ticks + 1) * 1000) / 64;
+            f->watchdog_ms = ((uint64_t)(ticks + 1) * 1000) / 64;
         }
         if (w[0] == 0xb2 && f->pm[0xb7])
             f->watchdog_ms = 20000;
@@ -134,6 +136,18 @@ static void init(struct fixture *f) {
     f->input_ff[0] = 52000;
     f->input_ff[1] = 9000;
 }
+struct wake_fixture { struct fixture *bus; int error; int transfers; uint64_t us; };
+static int prepare_wake(void *ctx, uint64_t us) {
+    struct wake_fixture *w = ctx;
+    w->us = us;
+    w->transfers = w->bus->calls;
+    return w->error;
+}
+struct sleep_actions_fixture { unsigned offs, waits, feeds, reboots; };
+static void action_off(void *ctx) { ((struct sleep_actions_fixture *)ctx)->offs++; }
+static void action_wait(void *ctx) { ((struct sleep_actions_fixture *)ctx)->waits++; }
+static void action_feed(void *ctx) { ((struct sleep_actions_fixture *)ctx)->feeds++; }
+static void action_reboot(void *ctx) { ((struct sleep_actions_fixture *)ctx)->reboots++; }
 int main(void) {
     struct fixture f;
     struct sensor_sample s;
@@ -331,5 +345,98 @@ int main(void) {
         assert(sensor_power_probe(&b, &mv) < 0);
         assert(!f.pm[0x69] && !f.pm[0x24]);
     }
+    /* A humidity CRC failure must retain valid capacitance and voltage. */
+    init(&f);
+    s = (struct sensor_sample){0};
+    assert(!sensor_start(&b, &s));
+    f.bad_crc = true;
+    assert(sensor_measure_partial(&b, &s) == -EBADMSG);
+    assert(s.valid == (SENSOR_VALID_BATTERY | SENSOR_VALID_SENSE1 | SENSOR_VALID_SENSE2));
+    assert(f.fault.address == 0x44 && f.fault.reg == 0xfd);
+    assert(f.fault.mask == 0xff && f.fault.observed != f.fault.expected);
+    assert(s.battery_mv == 3000 && s.capacitance_ff[0] == 52000);
+    assert(!sensor_radio_start(&b)); /* Radio safe after a component failure. */
+    struct board_bthome_values packet = {.valid = s.valid, .battery_mv = s.battery_mv,
+        .error = EBADMSG, .moisture1_cpct = 123, .moisture2_cpct = 456};
+    uint8_t payload[BOARD_BTHOME_PAYLOAD_LEN];
+    assert(board_bthome_encode(&packet, payload, sizeof payload) == 20);
+    assert(payload[8] == 0x14 && payload[14] == 0x3d);
+    assert(!sensor_stop(&b));
+    /* First probe out of range does not prevent probe 2 or ambient readings. */
+    init(&f); assert(!sensor_start(&b, &s)); f.input_ff[0] = 130000;
+    assert(sensor_measure_partial(&b, &s) == -ERANGE);
+    assert(s.valid == (SENSOR_VALID_ALL & ~SENSOR_VALID_SENSE1));
+    assert(!sensor_stop(&b));
+    init(&f); assert(!sensor_start(&b, &s)); f.input_ff[1] = 130000;
+    assert(sensor_measure_partial(&b, &s) == -ERANGE);
+    assert(s.valid == (SENSOR_VALID_ALL & ~SENSOR_VALID_SENSE2));
+    assert(!sensor_stop(&b));
+    /* Missing FDC must still report environment and a freshly checked battery. */
+    init(&f); assert(!sensor_start(&b, &s)); f.fdc[0xfe] = 0;
+    assert(sensor_measure_partial(&b, &s) == -ENODEV);
+    assert(s.valid == (SENSOR_VALID_BATTERY | SENSOR_VALID_ENVIRONMENT));
+    assert(!sensor_stop(&b));
+    /* Even after a prior successful sample, undervoltage clears battery validity. */
+    init(&f); assert(!sensor_start(&b, &s)); assert(!sensor_measure_partial(&b, &s));
+    f.pm[0x96] = 63;
+    assert(sensor_measure_partial(&b, &s) == -ERANGE);
+    assert(!(s.valid & SENSOR_VALID_BATTERY));
+    assert(!sensor_stop(&b));
+    /* Wake setup failure leaves a verified independent timer armed. */
+    init(&f); assert(!sensor_stop(&b));
+    struct wake_fixture wake = {&f, -EIO, 0, 0};
+    struct sensor_sleep_result asleep = sensor_sleep_prepare(&b, 900, prepare_wake, &wake);
+    assert(asleep.wake_error == -EIO && !asleep.backup_error);
+    assert(sensor_sleep_can_poweroff(asleep));
+    assert(f.pm[0xb7] && f.pm[0xb3] == 2 && !f.pm[0x69] && !f.pm[0x24]);
+    assert(wake.us == 900000000 && f.calls == wake.transfers);
+    assert(f.watchdog_ms == 1185000);
+    delay(&f, 1185000);
+    assert(f.watchdog_expired); /* No permanent sleep even without GRTC. */
+    /* GRTC alone is sufficient if backup programming fails. */
+    init(&f); f.fail_at = 1; wake.error = 0;
+    asleep = sensor_sleep_prepare(&b, 60, prepare_wake, &wake);
+    assert(asleep.backup_error && !asleep.wake_error && sensor_sleep_can_poweroff(asleep));
+    assert(f.calls == wake.transfers);
+    /* PMIC silently ignores timer start: require readback, not ATT/I2C success. */
+    init(&f); f.timer_stuck = true; wake.error = -EIO;
+    asleep = sensor_sleep_prepare(&b, 60, prepare_wake, &wake);
+    assert(asleep.backup_error == -ETIMEDOUT && asleep.wake_error);
+    assert(!sensor_sleep_can_poweroff(asleep));
+    assert(f.calls == wake.transfers); /* No I2C after GRTC disabled kernel timers. */
+    /* Long configured sleeps remain bounded by the independent timer. */
+    init(&f); wake.error = 0;
+    asleep = sensor_sleep_prepare(&b, 604800, prepare_wake, &wake);
+    assert(sensor_sleep_can_poweroff(asleep) && f.watchdog_ms == 262144000);
+    assert(wake.us == UINT64_C(604800000000));
+    /* A failed write at every backup transaction must still try GRTC exactly
+     * once, with no later I2C calls. Existing first-fault evidence survives. */
+    init(&f); wake.error = 0;
+    asleep = sensor_sleep_prepare(&b, 900, prepare_wake, &wake);
+    int backup_calls = wake.transfers;
+    for (int i = 1; i <= backup_calls; i++) {
+        init(&f); f.fail_at = i; wake.error = -EIO;
+        asleep = sensor_sleep_prepare(&b, 900, prepare_wake, &wake);
+        assert(asleep.backup_error && asleep.wake_error && !sensor_sleep_can_poweroff(asleep));
+        assert(f.calls == wake.transfers);
+    }
+    /* Sleep setup must not overwrite a retained sensor-error stage. */
+    init(&f); f.pm[0xda] = 61; wake.error = -EIO;
+    asleep = sensor_sleep_prepare(&b, 900, prepare_wake, &wake);
+    assert(f.pm[0xda] == 61 && sensor_sleep_can_poweroff(asleep));
+    /* Execute the same final handoff policy used by main and MCUboot. */
+    struct sleep_actions_fixture observed = {0};
+    struct sensor_sleep_actions actions = {&observed, action_off, action_wait, action_feed, action_reboot};
+    asleep = (struct sensor_sleep_result){.backup_error = -EIO, .wake_error = -EIO};
+    sensor_sleep_finish(asleep, 60, &actions);
+    assert(!observed.offs && observed.waits == 600 && observed.feeds == 600 && observed.reboots == 1);
+    observed = (struct sleep_actions_fixture){0};
+    asleep.backup_error = 0;
+    sensor_sleep_finish(asleep, 60, &actions);
+    assert(observed.offs == 1 && !observed.waits && !observed.reboots);
+    observed = (struct sleep_actions_fixture){0};
+    asleep.backup_error = -EIO; asleep.wake_error = 0;
+    sensor_sleep_finish(asleep, 60, &actions);
+    assert(observed.offs == 1 && !observed.waits && !observed.reboots);
     puts("sensor: measurements, CRC, range, bounded waits and bus-fault cleanup passed");
 }

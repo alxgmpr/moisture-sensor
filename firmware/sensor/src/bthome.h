@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "sensor.h"
 
 struct board_bthome_values {
     int16_t temperature_cc;
@@ -13,10 +14,12 @@ struct board_bthome_values {
     uint16_t moisture1_cpct;
     uint16_t moisture2_cpct;
     bool omit_moisture;
+    uint8_t valid, previous_stage;
+    uint16_t error;
 };
 
-/* UUID FCD2 + info + battery, temperature, humidity, voltage, and two probes. */
-#define BOARD_BTHOME_PAYLOAD_LEN 20
+/* Maximum: UUID/info, valid measurements, and two uint16 diagnostic counts. */
+#define BOARD_BTHOME_PAYLOAD_LEN 26
 
 int board_bthome_encode(const struct board_bthome_values *values,
                         uint8_t *payload, size_t payload_len);

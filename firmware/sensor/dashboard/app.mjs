@@ -30,7 +30,11 @@ function render() {
   $('reload').disabled = !active || busy;
   $('measure').disabled = !active || busy || status?.maintenance;
   $('connection-dot').classList.toggle('connected', active);
-  for (const button of document.querySelectorAll('[data-capture]')) button.disabled = !active || busy || !status?.valid || statusAge() > 30;
+  for (const button of document.querySelectorAll('[data-capture]')) {
+    const channel = Number(button.dataset.capture.at(-1));
+    const mask = status?.validMask ?? (status?.valid ? 15 : 0);
+    button.disabled = !active || busy || !(mask & (channel === 1 ? 2 : 4)) || statusAge() > 30;
+  }
   for (const input of form.querySelectorAll('input')) input.disabled = busy && !polling;
   for (const b of document.querySelectorAll('[data-preset]')) b.disabled = busy;
   $('save').textContent = demo ? 'Save in demo' : 'Save to sensor ↗';
@@ -49,14 +53,16 @@ function render() {
     $('comparison').textContent = 'Adjust the settings to a valid schedule to see its radio activity.';
   }
   if (status) {
-    $('battery').textContent = status.valid ? `${(status.battery / 1000).toFixed(2)} V` : '—';
-    $('temperature').textContent = status.valid ? `${status.temperature.toFixed(1)} °C` : '—';
-    $('humidity').textContent = status.valid ? `${status.humidity.toFixed(1)}% relative humidity` : 'No valid measurement';
+    const mask = status.validMask ?? (status.valid ? 15 : 0);
+    $('battery').textContent = mask & 1 ? `${(status.battery / 1000).toFixed(2)} V` : '—';
+    $('temperature').textContent = mask & 8 ? `${status.temperature.toFixed(1)} °C` : '—';
+    $('humidity').textContent = mask & 8 ? `${status.humidity.toFixed(1)}% relative humidity` : 'No valid measurement';
     for (const i of [1, 2]) {
-      $(`raw${i}`).textContent = status.valid ? `${status[`raw${i}`]} fF · CAPDAC ${status[`capdac${i}`]}` : 'No valid measurement';
-      $(`moisture${i}`).textContent = status.valid && c.calibrated && valid ? `${moisture(status[`raw${i}`], c[`dry${i}`], c[`wet${i}`]).toFixed(1)}%` : '—';
+      $(`raw${i}`).textContent = mask & (i === 1 ? 2 : 4) ? `${status[`raw${i}`]} fF · CAPDAC ${status[`capdac${i}`]}` : 'No valid measurement';
+      $(`moisture${i}`).textContent = (mask & (i === 1 ? 2 : 4)) && c.calibrated && valid ? `${moisture(status[`raw${i}`], c[`dry${i}`], c[`wet${i}`]).toFixed(1)}%` : '—';
     }
-    $('sample-age').textContent = status.valid ? `${demo ? 'Demo · ' : ''}${statusAge()} seconds since sample` : `Measurement error: ${status.sampleError}`;
+    $('sample-age').textContent = `${demo ? 'Demo · ' : ''}${statusAge()} seconds since sample${status.sampleError ? ` · Partial measurement error ${status.sampleError}` : ''}`;
+    if ($('diagnostics')) $('diagnostics').textContent = demo ? 'Demo diagnostics' : `Valid components: 0x${mask.toString(16)} · reset 0x${(status.resetCause ?? 0).toString(16)} · PMIC 0x${(status.pmicReset ?? 0).toString(16)} · previous stage ${status.previousStage ?? 0} · failure ${status.failureStage ?? 0}/${status.failureError ?? 0} · I²C 0x${(status.faultAddress ?? 0).toString(16)} register 0x${(status.faultRegister ?? 0).toString(16)}`;
     const left = Math.max(0, status.remaining - Math.floor((Date.now() - receivedAt) / 1000));
     $('session-status').textContent = active ? `${left} seconds left in this connection${demo ? ' (demo)' : ''}.` : 'Disconnected. Reconnect during a future advertising window.';
   }
@@ -148,8 +154,9 @@ $('measure').addEventListener('click', () => exclusive(async () => {
   throw Error('Measurement timed out. Reconnect and check the sensor.');
 }));
 for (const button of document.querySelectorAll('[data-capture]')) button.addEventListener('click', () => {
-  if (!status?.valid || statusAge() > 30) { message('Take a fresh measurement before capturing an endpoint.', true); return; }
   const key = button.dataset.capture;
+  const mask = status?.validMask ?? (status?.valid ? 15 : 0);
+  if (!(mask & (key.at(-1) === '1' ? 2 : 4)) || statusAge() > 30) { message('Take a valid fresh measurement of this probe before capturing an endpoint.', true); return; }
   form.elements[key].value = status[`raw${key.at(-1)}`];
   message(`Captured probe ${key.at(-1)} ${key.startsWith('dry') ? 'dry' : 'wet'} reference. Save to keep it on the sensor.`); render();
 });

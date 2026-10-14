@@ -24,7 +24,14 @@ struct sensor_bus {
     void (*delay_ms)(void *, unsigned);
     struct sensor_fault *fault;
 };
+enum sensor_validity {
+    SENSOR_VALID_BATTERY = 1, SENSOR_VALID_SENSE1 = 2,
+    SENSOR_VALID_SENSE2 = 4, SENSOR_VALID_ENVIRONMENT = 8,
+    SENSOR_VALID_ALL = 15,
+};
+#define SENSOR_STAGE_SLEEP 0xe4
 struct sensor_sample {
+    uint8_t valid;
     uint16_t battery_mv, output_mv;
     int16_t temperature_cc;
     uint16_t humidity_cpct;
@@ -34,6 +41,8 @@ struct sensor_sample {
 int sensor_start(const struct sensor_bus *, struct sensor_sample *);
 int sensor_ota_start(const struct sensor_bus *);
 int sensor_measure(const struct sensor_bus *, struct sensor_sample *);
+/* Collect independent components; return the first error, retain valid fields. */
+int sensor_measure_partial(const struct sensor_bus *, struct sensor_sample *);
 /* Leave BOOST and the watchdog on while disconnecting the sensor supply. */
 int sensor_sensors_off(const struct sensor_bus *);
 /* Bench trial: automatic BOOST during BLE, with sensors off and watchdog armed. */

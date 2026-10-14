@@ -20,11 +20,11 @@ The current provisional two-point water calibration is SENSE1 2655 fF dry / 5658
 6. Identify FDC1004, measure CIN1/CIN2 single-ended at 100 samples/s, automatically increase CAPDAC until the residual is within ±13 pF. Differential mode is never used because the board ties SHLD1/2 together. Return an error when range is exhausted.
 7. Read SHT40 temperature and humidity with CRC validation. No heater command is implemented. Recheck battery voltage under the sensing load, verify the FDC bus is suspended, and disable the sensor rail before starting BLE/OTA.
 8. Confirm the sensor supply is off, select automatic BOOST, and require output ADC ≥3.15 V before starting the radio. A connected Measure-now operation forces HP for sensing and restores Auto afterwards. Advertise the stable chip-derived `Soil-XXXX` identity with BTHome v2 battery percentage, temperature, humidity, battery voltage, and two calibrated moisture objects. Last failure stage and errno remain available through the status characteristic and `.noinit` trace while SRAM survives a reset; battery removal and PMIC power cycles clear that history. Failed samples enter backoff without starting the radio. The percentage is a provisional voltage-to-SoC estimate for the CR2032 prototype; the voltage remains available for calibration. The same wake is connectable and exposes MCUmgr/SMP in the scan response; a client connection keeps the device awake for configuration/OTA until its configured deadline.
-9. Confirm LDOSW disabled using its HP/ULP status bits, return boost to auto, and disarm the PMIC watchdog. If shutdown cannot be confirmed, enter the same bounded backoff path. SCRATCHA survives MCU resets and PMIC watchdog power cycles while VBAT remains above the PMIC retention limit. If GRTC preparation fails, stay off and require an external wake rather than repeatedly rebooting. Only a fully successful cycle confirms a staged MCUboot image.
+9. Confirm LDOSW disabled using its HP/ULP status bits, return boost to auto, and replace the active watchdog with the independent sleep backup timer. If shutdown cannot be confirmed, enter the same bounded backoff path. SCRATCHA survives MCU resets and PMIC watchdog power cycles while VBAT remains above the PMIC retention limit. Before GRTC preparation, arm and read back an independent PMIC power-cycle timer. A failed GRTC setup then wakes through that timer. If neither timer can be armed, busy-wait through the quiet retry period and reboot; never power off without a wake source. Only a fully successful cycle confirms a staged MCUboot image.
 
 Normal wake uses GRTC System OFF with the configured 15-minute/hourly schedule. Nothing using I2C, logging or kernel timeouts executes after GRTC wake preparation. Both bootloader and application fault retry defaults are 60 seconds, independently of the production 900/3600-second measurement schedule. A bootloader update requires SWD; application OTA alone cannot install its early gate.
 
-Both buses run at 100 kHz with a 25 ms transaction timeout; conversion/status polling is also bounded. Startup performs one sequence, without blanket retries or an arbitrary cold-start delay. ADC conversions wait for the PMIC ADC to become idle before clearing the ready event and triggering a new measurement. Host tests inject a transient failure at every transaction in a successful cycle and cover CRC, range, timeout, undervoltage and a converter that fails to enter HP.
+Both buses run at 100 kHz with a 25 ms transaction timeout; conversion/status polling is also bounded. Startup performs one sequence, without blanket retries or an arbitrary cold-start delay. ADC conversions wait for the PMIC ADC to become idle before clearing the ready event and triggering a new measurement. Host tests inject a transient failure at every transaction in a successful cycle and cover CRC, range, timeout, undervoltage and a converter that fails to enter HP. They also exercise failed GRTC setup, failed/ignored PMIC timer start, both timers failing, delayed reboot, and partial measurement reporting.
 
 ## Build and test
 
@@ -58,11 +58,11 @@ west build --sysbuild -p always \
   -- -DEXTRA_CONF_FILE=ota.conf
 ```
 
-The sensor image is version `0.2.28` and remains OTA-capable: connect
+The sensor image is version `0.2.30` and remains OTA-capable: connect
 during any configured advertising window, discover the SMP service, run image
 list, upload, test, reset, and confirm. A connected session prevents System OFF
 until the client disconnects or the image reboots. The maintenance image is
-version `0.2.29`, advertises as `Soil-OTA`, and is a radio-only SWD/recovery
+version `0.2.31`, advertises as `Soil-OTA`, and is a radio-only SWD/recovery
 image; it is not the normal sensor image.
 
 MCUboot uses the generated primary and secondary slots. A staged image boots
@@ -165,3 +165,40 @@ The deployed bootloader uses RSA-2048 signatures over SHA-256 image hashes.
 `sysbuild.conf` pins this format; package validation checks the image digest,
 header, version and TLV formats. Do not change it to the newer SDK's SHA-512
 default without planning a bootloader migration.
+
+## Partial reporting and wake recovery (0.2.30)
+
+Independent capacitance channels and the environmental sensor are measured even
+when another component fails. Every sample has a validity mask: battery=1,
+SENSE1=2, SENSE2=4, temperature/RH=8. A partial sample advertises the valid
+measurements and diagnostics after confirming safe radio voltage and sensor-rail
+shutdown. A missing or low battery reading still suppresses radio work. Faulted
+samples retry after 60 seconds when above the configured low-battery threshold;
+below that threshold, preserve the configured longer low-battery cadence.
+Failed samples do not confirm a pending OTA test image.
+
+BTHome repeated moisture fields are positional: when SENSE1 is invalid, omit
+both moisture fields rather than relabel SENSE2. The broadcast validity mask clears both omitted moisture bits. Raw SENSE2 remains readable
+through GATT. Two 0x3d count objects carry `(previous_stage << 8) | reported_valid_mask`
+and the absolute current measurement errno. Healthy full packets fit the
+31-byte legacy advertising limit including flags and AD headers. HA may retain
+an older measurement when its field is omitted; consumers must consult the
+validity mask before using it for control. A zero diagnostic errno means the
+current sample is healthy, not that no earlier fault occurred.
+
+Sleep backup uses the PMIC watchdog power-cycle action while the PMIC remains
+Active and the MCU is in System OFF; it does not use watchdog mode in PMIC
+Hibernate. The backup deadline includes 25% plus 60 seconds to tolerate the
+datasheet's worst-case 20% fast clock. The 24-bit timer caps the backup at
+262144 seconds, so exceptionally long configured sleeps can be interrupted
+earlier (as early as approximately 58 hours at the fast-clock limit). Default
+15-minute/hourly schedules are unaffected during successful GRTC operation.
+The next boot disables the inherited backup before sensing. Prior stage 0xe4
+with a PMIC watchdog reset identifies a sleep-backup recovery; a prior stage 61
+identifies a previous measurement failure. Only CPU busy waits, watchdog feeds
+and poweroff/reboot callbacks run after GRTC preparation.
+
+The boot guard uses the same tested recovery policy. Application OTA cannot
+update an installed bootloader: boot-guard changes require the existing
+separate, preservation-verified SWD process. No device was flashed during this
+change. See `docs/firmware-recovery-2026-10-13.md` for validation boundaries.
