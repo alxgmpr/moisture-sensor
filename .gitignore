@@ -46,6 +46,7 @@ __pycache__/
 # Firmware build outputs --------------------------------------------------
 /firmware/sensor/build/
 /firmware/sensor/build-*/
+/firmware/sensor-matter/build-*/
 
 # VS Code Local History extension (it is its own git repo)
 .history/

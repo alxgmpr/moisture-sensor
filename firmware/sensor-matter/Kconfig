@@ -1,0 +1,92 @@
+mainmenu "Board sensor firmware, Matter over Thread"
+
+choice OPENTHREAD_NORDIC_LIBRARY_CONFIGURATION
+	default OPENTHREAD_NORDIC_LIBRARY_MTD
+endchoice
+
+choice OPENTHREAD_DEVICE_TYPE
+	default OPENTHREAD_MTD
+endchoice
+
+# Sleepy end device tuned for a coin cell. Home Assistant does not register as a
+# check-in client, so the board always runs as a short-idle-time ICD: these are
+# the limits that apply. Long-idle-time support is off because it forces a 5 s
+# active threshold after every exchange.
+config CHIP_ENABLE_ICD_SUPPORT
+	default y
+
+config CHIP_ICD_LIT_SUPPORT
+	default n
+
+config CHIP_ICD_CHECK_IN_SUPPORT
+	default y
+
+# Parent poll period while idle; 15 s is the Matter maximum for short idle time.
+config CHIP_ICD_SLOW_POLL_INTERVAL
+	default 15000
+
+config CHIP_ICD_SIT_SLOW_POLL_LIMIT
+	default 15000
+
+# One keep-alive report per measurement cycle instead of every 5 minutes.
+config CHIP_ICD_IDLE_MODE_DURATION
+	default 900
+
+config CHIP_ICD_ACTIVE_MODE_THRESHOLD
+	default 300
+
+config CHIP_ICD_REPORT_ON_ACTIVE_MODE
+	default y
+
+config OPENTHREAD_DEFAULT_TX_POWER
+	default 0
+
+config SENSOR_CYCLE_SECONDS
+	int "Measurement interval in seconds"
+	default 900
+	range 10 86400
+
+config SENSOR_UV_RETRY_SECONDS
+	int "Undervoltage hibernate retry interval in seconds"
+	default 60
+	range 60 86400
+
+# Same names and defaults as ../sensor/Kconfig: one probe calibration for both images.
+config SENSOR_SENSE1_DRY_FF
+	int "Dry SENSE1 capacitance in femtofarads"
+	default 2655
+
+config SENSOR_SENSE1_WET_FF
+	int "Wet SENSE1 capacitance in femtofarads"
+	default 5658
+
+config SENSOR_SENSE2_DRY_FF
+	int "Dry SENSE2 capacitance in femtofarads"
+	default 2618
+
+config SENSOR_SENSE2_WET_FF
+	int "Wet SENSE2 capacitance in femtofarads"
+	default 5571
+
+config SENSOR_OTA_CONFIRM_SECONDS
+	int "Seconds a new OTA image has to prove itself before reverting"
+	default 600
+	range 120 3600
+	help
+	  A swapped-in image is confirmed once Thread is attached and one sensor
+	  sample has succeeded. Past this deadline the board reboots and MCUboot
+	  restores the previous image.
+
+config SENSOR_OTA_TEST_NEVER_CONFIRM
+	bool "TEST ONLY: never confirm a swapped-in image"
+	default n
+	help
+	  Builds a deliberately bad image for the rollback test: it runs normally
+	  but never counts a sample as good, so an OTA to it is reverted at the
+	  confirm deadline. Pass on the build command line only; never put it in
+	  a .conf file.
+
+source "$(ZEPHYR_CONNECTEDHOMEIP_MODULE_DIR)/config/nrfconnect/chip-module/Kconfig.features"
+source "$(ZEPHYR_CONNECTEDHOMEIP_MODULE_DIR)/config/nrfconnect/chip-module/Kconfig.defaults"
+source "$(ZEPHYR_NRF_MODULE_DIR)/samples/matter/common/src/Kconfig"
+source "Kconfig.zephyr"
