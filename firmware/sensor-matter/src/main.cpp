@@ -36,19 +36,20 @@ k_timer sTimer;
  * dry = probe in open air; wet = probe in water up to the depth marks.
  * SENSE1 is endpoint 3, SENSE2 endpoint 4. Unlisted boards use the Kconfig defaults.
  *
- * Measurement window, not a calibration: 1000..5000 fF maps to 0..100 %, so
- * capacitance = 1000 + 40 * reading (±20 fF). Replace each row with that board's
- * own air and water readings. */
+ * Measured 2026-12-08 with 0.1.5, which reported 1000 + 40 fF per percent, so
+ * each endpoint is ±20 fF. Two consecutive 15-minute reports agreed in air and
+ * in water. To recalibrate a board, put its row back to { 1000, 1000 },
+ * { 5000, 5000 } and repeat. */
 struct Calibration {
 	const char *serial;
 	int32_t dry[2];
 	int32_t wet[2];
 };
 constexpr Calibration kCalibration[] = {
-	{ "SOIL-0001", { 1000, 1000 }, { 5000, 5000 } },
-	{ "SOIL-0002", { 1000, 1000 }, { 5000, 5000 } },
-	{ "SOIL-0003", { 1000, 1000 }, { 5000, 5000 } },
-	{ "SOIL-0004", { 1000, 1000 }, { 5000, 5000 } },
+	{ "SOIL-0001", { 2000, 2040 }, { 3200, 3160 } },
+	{ "SOIL-0002", { 2040, 2080 }, { 3400, 3360 } },
+	{ "SOIL-0003", { 2040, 2120 }, { 3360, 3320 } },
+	{ "SOIL-0004", { 2040, 2080 }, { 3320, 3280 } },
 };
 constexpr Calibration kDefaultCalibration = {
 	nullptr,
