@@ -5,6 +5,8 @@
 
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/DeviceInstanceInfoProvider.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/reboot.h>
@@ -30,6 +32,50 @@ sensor_sample sPublished; /* Written by the app thread, read by the Matter threa
 uint16_t sRestMv;
 k_timer sTimer;
 
+/* Per-board moisture endpoints in fF, matched to the factory-data serial number.
+ * dry = probe in open air; wet = probe in water up to the depth marks.
+ * SENSE1 is endpoint 3, SENSE2 endpoint 4. Unlisted boards use the Kconfig defaults.
+ *
+ * Measurement window, not a calibration: 1000..5000 fF maps to 0..100 %, so
+ * capacitance = 1000 + 40 * reading (±20 fF). Replace each row with that board's
+ * own air and water readings. */
+struct Calibration {
+	const char *serial;
+	int32_t dry[2];
+	int32_t wet[2];
+};
+constexpr Calibration kCalibration[] = {
+	{ "SOIL-0001", { 1000, 1000 }, { 5000, 5000 } },
+	{ "SOIL-0002", { 1000, 1000 }, { 5000, 5000 } },
+	{ "SOIL-0003", { 1000, 1000 }, { 5000, 5000 } },
+	{ "SOIL-0004", { 1000, 1000 }, { 5000, 5000 } },
+};
+constexpr Calibration kDefaultCalibration = {
+	nullptr,
+	{ CONFIG_SENSOR_SENSE1_DRY_FF, CONFIG_SENSOR_SENSE2_DRY_FF },
+	{ CONFIG_SENSOR_SENSE1_WET_FF, CONFIG_SENSOR_SENSE2_WET_FF },
+};
+
+/* Matter thread: the factory-data provider is not safe to call from elsewhere. */
+const Calibration &BoardCalibration()
+{
+	static const Calibration *sCal; /* Set once the serial number has been read. */
+	if (!sCal) {
+		char serial[DeviceLayer::ConfigurationManager::kMaxSerialNumberLength + 1] = {};
+		if (DeviceLayer::GetDeviceInstanceInfoProvider()->GetSerialNumber(serial, sizeof serial) !=
+		    CHIP_NO_ERROR) {
+			return kDefaultCalibration;
+		}
+		sCal = &kDefaultCalibration;
+		for (const Calibration &c : kCalibration) {
+			if (strcmp(c.serial, serial) == 0) {
+				sCal = &c;
+			}
+		}
+	}
+	return *sCal;
+}
+
 /* Matter thread. Fields the sample did not validate are published as null. */
 void Publish(intptr_t)
 {
@@ -42,11 +88,10 @@ void Publish(intptr_t)
 		TemperatureMeasurement::Attributes::MeasuredValue::SetNull(kTemperatureEndpoint);
 		RelativeHumidityMeasurement::Attributes::MeasuredValue::SetNull(kHumidityEndpoint);
 	}
-	static const int32_t dry[] = { CONFIG_SENSOR_SENSE1_DRY_FF, CONFIG_SENSOR_SENSE2_DRY_FF };
-	static const int32_t wet[] = { CONFIG_SENSOR_SENSE1_WET_FF, CONFIG_SENSOR_SENSE2_WET_FF };
+	const Calibration &cal = BoardCalibration();
 	for (unsigned ch = 0; ch < 2; ch++) {
 		bool ok = s.valid & (ch ? SENSOR_VALID_SENSE2 : SENSOR_VALID_SENSE1);
-		uint16_t cpct = sensor_moisture(s.capacitance_ff[ch], dry[ch], wet[ch]);
+		uint16_t cpct = sensor_moisture(s.capacitance_ff[ch], cal.dry[ch], cal.wet[ch]);
 		SoilSet(ch, ok ? MakeOptional(static_cast<Percent>((cpct + 50) / 100)) : Optional<Percent>());
 	}
 	if (sRestMv) {

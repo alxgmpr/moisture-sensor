@@ -51,7 +51,8 @@ config SENSOR_UV_RETRY_SECONDS
 	default 60
 	range 60 86400
 
-# Same names and defaults as ../sensor/Kconfig: one probe calibration for both images.
+# Same names and defaults as ../sensor/Kconfig. Fallback only: boards listed in
+# src/main.cpp kCalibration use their own endpoints.
 config SENSOR_SENSE1_DRY_FF
 	int "Dry SENSE1 capacitance in femtofarads"
 	default 2655
